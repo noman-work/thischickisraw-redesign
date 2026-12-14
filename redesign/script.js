@@ -84,6 +84,46 @@
   window.addEventListener("scroll", onScroll, { passive: true });
   onScroll();
 
+  /* home slider: fades like the live site, swipes on touch, and stops as soon as someone uses it */
+  var slider = $("[data-slider]");
+  if (slider) {
+    var slides = $$(".slide", slider), current = 0, timer = null, touched = null;
+    var pauseBtn = $(".slide-pause", slider);
+    var stopped = reduceMotion.matches, held = false;
+    var show = function (i) {
+      slides[current].classList.remove("is-current");
+      current = (i + slides.length) % slides.length;
+      slides[current].classList.add("is-current");
+      $("[data-slide-now]", slider).textContent = current + 1;
+    };
+    var run = function () {
+      clearInterval(timer);
+      pauseBtn.setAttribute("aria-pressed", String(stopped));
+      pauseBtn.setAttribute("aria-label", stopped ? "Play slides" : "Pause slides");
+      if (!stopped) timer = setInterval(function () {
+        if (!held && !document.hidden && slider.getBoundingClientRect().bottom > 0) show(current + 1);
+      }, 6000);
+    };
+    $$("[data-slide]", slider).forEach(function (b) {
+      b.addEventListener("click", function () { show(current + Number(b.dataset.slide)); run(); });
+    });
+    pauseBtn.addEventListener("click", function () { stopped = !stopped; held = false; run(); });
+    slider.addEventListener("pointerenter", function (ev) { if (ev.pointerType === "mouse") held = true; });
+    slider.addEventListener("pointerleave", function () { held = false; });
+    slider.addEventListener("focusin", function (ev) { held = ev.target.matches(":focus-visible"); });
+    slider.addEventListener("focusout", function () { held = false; });
+    slider.addEventListener("touchstart", function (ev) { touched = [ev.touches[0].clientX, ev.touches[0].clientY]; held = true; }, { passive: true });
+    slider.addEventListener("touchend", function (ev) {
+      held = false;
+      if (!touched) return;
+      var dx = ev.changedTouches[0].clientX - touched[0], dy = ev.changedTouches[0].clientY - touched[1];
+      touched = null;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { show(current + (dx < 0 ? 1 : -1)); run(); }
+    }, { passive: true });
+    slider.addEventListener("touchcancel", function () { held = false; touched = null; }, { passive: true });
+    run();
+  }
+
   /* ribbon pause */
   var pause = $(".ribbon-pause");
   if (pause) pause.addEventListener("click", function () {

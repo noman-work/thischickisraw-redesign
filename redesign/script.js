@@ -10,12 +10,22 @@
   /* mobile menu */
   var toggle = $(".menu-toggle");
   var menu = $("#menu");
-  var backdrop = document.createElement("div");
-  backdrop.className = "menu-backdrop";
+  var header, closeMenu;
   if (menu) {
-    var header = menu.parentNode;
-    header.parentNode.insertBefore(backdrop, header);
-    backdrop.addEventListener("click", function () { setMenu(false); });
+    header = menu.parentNode;
+    /* the full-screen menu carries its own name and close button */
+    var head = document.createElement("div");
+    head.className = "menu-head";
+    var brand = $(".brand", header);
+    if (brand) head.appendChild(brand.cloneNode(true));
+    closeMenu = document.createElement("button");
+    closeMenu.type = "button";
+    closeMenu.className = "menu-close";
+    closeMenu.setAttribute("aria-label", "Close menu");
+    closeMenu.textContent = "\u00d7";
+    closeMenu.addEventListener("click", function () { setMenu(false); toggle.focus(); });
+    head.appendChild(closeMenu);
+    menu.insertBefore(head, menu.firstChild);
     /* Login and phone, which the narrow header has no room for */
     var extra = document.createElement("div");
     extra.className = "menu-extra";
@@ -24,15 +34,17 @@
     var phone = $(".site-footer a[href^='tel:']");
     if (phone) { var call = phone.cloneNode(true); call.className = "btn btn-green"; extra.appendChild(call); }
     menu.appendChild(extra);
+    /* animate only after the first paint, so nothing slides on page load */
+    requestAnimationFrame(function () { requestAnimationFrame(function () { menu.classList.add("anim"); }); });
   }
   function setMenu(open) {
+    var narrow = window.innerWidth < 1100;
     toggle.setAttribute("aria-expanded", String(open));
     menu.classList.toggle("is-open", open);
-    menu.parentNode.classList.toggle("menu-open", open);
-    backdrop.classList.toggle("is-open", open);
     document.documentElement.classList.toggle("menu-lock", open);
-    /* keep focus inside the drawer while it is open */
-    $$("body > main, body > footer, body > .announce, body > .skip").forEach(function (n) { n.inert = open && window.innerWidth < 1100; });
+    /* keep focus inside the menu while it is open */
+    $$("body > main, body > footer, body > .announce, body > .skip, .site-header > .brand, .site-header > .actions").forEach(function (n) { n.inert = open && narrow; });
+    if (open && narrow) { menu.scrollTop = 0; closeMenu.focus({ preventScroll: true }); }
   }
   window.matchMedia("(min-width: 1100px)").addEventListener("change", function (ev) { if (ev.matches && toggle) setMenu(false); });
   if (toggle) toggle.addEventListener("click", function () { setMenu(toggle.getAttribute("aria-expanded") !== "true"); });
@@ -115,6 +127,46 @@
     });
   });
 
+  /* side cart */
+  var drawer = document.createElement("dialog");
+  var canDrawer = typeof drawer.showModal === "function";
+  drawer.className = "cart-drawer";
+  drawer.setAttribute("aria-labelledby", "drawer-title");
+  drawer.innerHTML = '<div class="drawer-head"><h2 id="drawer-title">Cart</h2><button type="button" class="drawer-close" aria-label="Close cart">&times;</button></div>' +
+    '<div class="drawer-body"><div class="empty drawer-empty"><p>Your cart is currently empty.</p><a class="btn btn-accent" href="shop.html">Return to shop</a></div><ul class="cart-lines"></ul></div>' +
+    '<div class="drawer-foot"><p class="cart-total"><span>Subtotal:</span> <strong data-cart-total>$0.00</strong></p><a class="btn btn-accent cta" href="https://thischickisraw.com/checkout/">Checkout</a><a class="drawer-view" href="cart.html">View cart</a><p class="drawer-note">APPOINTMENT MUST BE SELECTED FOR LOCAL PICKUP AT STORE LOCATION AFTER CHECKOUT</p></div>' +
+    '<p class="visually-hidden" aria-live="polite" data-cart-status></p>';
+  document.body.appendChild(drawer);
+  var closing;
+  function openCart() {
+    clearTimeout(closing);
+    drawer.classList.remove("is-closing");
+    drawCart();
+    if (!drawer.open) drawer.showModal();
+    document.documentElement.classList.add("cart-lock");
+  }
+  function closeCart() {
+    drawer.classList.add("is-closing");
+    closing = setTimeout(function () { drawer.close(); }, reduceMotion.matches ? 0 : 220);
+  }
+  drawer.addEventListener("close", function () {
+    drawer.classList.remove("is-closing");
+    document.documentElement.classList.remove("cart-lock");
+  });
+  drawer.addEventListener("cancel", function (ev) { ev.preventDefault(); closeCart(); });
+  drawer.addEventListener("click", function (ev) {
+    if (ev.target.closest(".drawer-close") || (ev.target === drawer && ev.clientX < drawer.getBoundingClientRect().left)) closeCart();
+  });
+  if (canDrawer) {
+    $$(".cart-link").forEach(function (a) { a.setAttribute("aria-haspopup", "dialog"); });
+    document.addEventListener("click", function (ev) {
+      var link = ev.target.closest(".cart-link, [data-added] a");
+      if (!link || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+      ev.preventDefault();
+      openCart();
+    });
+  }
+
   /* demo cart, kept in this browser only */
   var KEY = "tcr-cart";
   var memory = [];
@@ -149,7 +201,8 @@
   window.addEventListener("storage", function () { render(); drawCart(); });
 
   function money(n) { return "$" + n.toFixed(2); }
-  function announce(text) { var status = $("[data-cart-status]"); if (status) status.textContent = text; }
+  /* while the side cart is open only the status line inside it is read out */
+  function announce(text) { var status = drawer.open ? $("[data-cart-status]", drawer) : $("[data-cart-status]"); if (status) status.textContent = text; }
   function el(tag, cls, text) {
     var node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -181,12 +234,7 @@
     b.type = "button"; b.setAttribute("aria-label", label); b.addEventListener("click", fn);
     return b;
   }
-  function drawCart() {
-    if (!cartPage) return;
-    var cart = load();
-    $("[data-cart-empty]", cartPage).hidden = cart.length > 0;
-    $("[data-cart-full]", cartPage).hidden = cart.length === 0;
-    var list = $(".cart-lines", cartPage);
+  function fillLines(list, cart) {
     var focused = document.activeElement && list.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
     list.textContent = "";
     cart.forEach(function (item) {
@@ -215,7 +263,18 @@
     if (focused) {
       var again = $$("[aria-label]", list).filter(function (n) { return n.getAttribute("aria-label") === focused; })[0];
       if (again) again.focus();
+      else if (drawer.contains(list)) $(".drawer-close", drawer).focus();
     }
+  }
+  function drawCart() {
+    var cart = load();
+    fillLines($(".cart-lines", drawer), cart);
+    $(".drawer-empty", drawer).hidden = cart.length > 0;
+    $(".drawer-foot", drawer).hidden = cart.length === 0;
+    if (!cartPage) return;
+    $("[data-cart-empty]", cartPage).hidden = cart.length > 0;
+    $("[data-cart-full]", cartPage).hidden = cart.length === 0;
+    fillLines($(".cart-lines", cartPage), cart);
   }
   render();
   drawCart();
